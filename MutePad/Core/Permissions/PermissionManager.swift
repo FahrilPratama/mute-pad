@@ -25,9 +25,10 @@ final class PermissionManager: ObservableObject {
         pollTimer?.invalidate()
     }
 
-    /// Detects when an ad-hoc signed app binary was updated/rebuilt and clears the stale
-    /// Accessibility TCC entry if macOS rejects the new CDHash, avoiding ghost toggles.
-    func resetStaleAccessibilityIfBinaryChanged() {
+    /// Detects when an ad-hoc signed app binary was updated/rebuilt and clears stale TCC
+    /// entries (Accessibility, Input Monitoring) whose stored CDHash no longer matches,
+    /// avoiding ghost toggles that look granted but do not apply to the new binary.
+    func resetStalePermissionsIfBinaryChanged() {
         let currentSignature = executableSignature()
         let previousSignature = UserDefaults.standard.string(forKey: Self.lastExecutableSignatureKey)
 
@@ -37,13 +38,16 @@ final class PermissionManager: ObservableObject {
 
         guard let previousSignature,
               !currentSignature.isEmpty,
-              previousSignature != currentSignature,
-              !AXIsProcessTrusted(),
-              !TrackpadBlocker.shared.isTapActive else {
+              previousSignature != currentSignature else {
             return
         }
 
-        resetAccessibilityTCEntry()
+        if !AXIsProcessTrusted(), !TrackpadBlocker.shared.isTapActive {
+            resetTCCEntry(service: "Accessibility")
+        }
+        if !CGPreflightListenEventAccess(), !TrackpadBlocker.shared.isSeized {
+            resetTCCEntry(service: "ListenEvent")
+        }
         refreshStatus()
     }
 
@@ -87,7 +91,7 @@ final class PermissionManager: ObservableObject {
     /// Prompts the system Accessibility dialog (which provides its own "Open System Settings" button).
     func requestAccessibilityPermission() {
         if !AXIsProcessTrusted() {
-            resetAccessibilityTCEntry()
+            resetTCCEntry(service: "Accessibility")
         }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
@@ -99,6 +103,10 @@ final class PermissionManager: ObservableObject {
     /// allows enabling MutePad manually when it is missing from the list.
     func requestInputMonitoringPermission() {
         if !CGPreflightListenEventAccess() {
+            // Clear any stale entry first: a checked-but-outdated entry suppresses the
+            // system prompt and can never be granted for the current binary until it is
+            // removed and re-created.
+            resetTCCEntry(service: "ListenEvent")
             _ = CGRequestListenEventAccess()
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
                 NSWorkspace.shared.open(url)
@@ -107,11 +115,11 @@ final class PermissionManager: ObservableObject {
         startPollingIfNeeded()
     }
 
-    func resetAccessibilityTCEntry() {
+    func resetTCCEntry(service: String) {
         guard let bundleID = Bundle.main.bundleIdentifier else { return }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        process.arguments = ["reset", "Accessibility", bundleID]
+        process.arguments = ["reset", service, bundleID]
         process.standardOutput = Pipe()
         process.standardError = Pipe()
         do {

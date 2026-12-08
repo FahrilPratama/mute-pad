@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         setupFailSafeObservers()
         refreshLaunchAtLoginState()
 
-        permissionManager.resetStaleAccessibilityIfBinaryChanged()
+        permissionManager.resetStalePermissionsIfBinaryChanged()
         permissionManager.startPollingIfNeeded()
         deviceMonitor.start()
         hotkeyManager.registerCurrentShortcut()
