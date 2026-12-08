@@ -248,6 +248,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
                 }
             }
             .store(in: &cancellables)
+
+        permissionManager.$isInputMonitoringGranted
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    if granted {
+                        self?.trackpadBlocker.retrySeizeIfNeeded()
+                        self?.evaluateAutoLockState()
+                    }
+                }
+            }
+            .store(in: &cancellables)
     }
 
     private func setupFailSafeObservers() {

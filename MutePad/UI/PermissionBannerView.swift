@@ -42,6 +42,26 @@ struct PermissionBannerView: View {
                     .tint(.orange)
                 }
             }
+            if !permissionManager.isInputMonitoringGranted {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Input Monitoring")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Required to mute the trackpad at the source for stutter-free mouse input.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Button("Open Settings") {
+                        onBeforeOpenSettings()
+                        permissionManager.requestInputMonitoringPermission()
+                    }
+                    .controlSize(.small)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                }
+            }
         }
         .padding(10)
         .background(

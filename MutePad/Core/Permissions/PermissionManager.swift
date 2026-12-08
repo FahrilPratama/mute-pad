@@ -1,18 +1,20 @@
 import AppKit
 import ApplicationServices
 import Combine
+import CoreGraphics
 
 /// Monitors and requests macOS Accessibility permission, and automatically clears
 /// stale ad-hoc TCC entries when the app binary changes during upgrades.
 @MainActor
 final class PermissionManager: ObservableObject {
     @Published private(set) var isAccessibilityGranted: Bool = false
+    @Published private(set) var isInputMonitoringGranted: Bool = false
 
     private static let lastExecutableSignatureKey = "MutePad.LastExecutableSignature"
     private var pollTimer: Timer?
 
     var allPermissionsGranted: Bool {
-        isAccessibilityGranted
+        isAccessibilityGranted && isInputMonitoringGranted
     }
 
     init() {
@@ -51,6 +53,10 @@ final class PermissionManager: ObservableObject {
         if isAccessibilityGranted != axGranted {
             isAccessibilityGranted = axGranted
         }
+        let inputGranted = CGPreflightListenEventAccess() || TrackpadBlocker.shared.isSeized
+        if isInputMonitoringGranted != inputGranted {
+            isInputMonitoringGranted = inputGranted
+        }
     }
 
     /// Starts periodic polling while Accessibility permission is missing so UI updates automatically once granted.
@@ -85,6 +91,19 @@ final class PermissionManager: ObservableObject {
         }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+        startPollingIfNeeded()
+    }
+
+    /// Requests Input Monitoring permission and opens the corresponding System Settings
+    /// pane: the TCC prompt alone does not reliably register ad-hoc builds, so the pane
+    /// allows enabling MutePad manually when it is missing from the list.
+    func requestInputMonitoringPermission() {
+        if !CGPreflightListenEventAccess() {
+            _ = CGRequestListenEventAccess()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+                NSWorkspace.shared.open(url)
+            }
+        }
         startPollingIfNeeded()
     }
 

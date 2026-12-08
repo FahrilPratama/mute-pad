@@ -45,6 +45,13 @@ final class TrackpadBlocker {
     var onTapCreationFailed: (() -> Void)?
     var onEmergencyUnlock: (() -> Void)?
 
+    var isSeized: Bool {
+        os_unfair_lock_lock(&configLock)
+        let seized = config.isSeized
+        os_unfair_lock_unlock(&configLock)
+        return seized
+    }
+
     var isTapActive: Bool {
         os_unfair_lock_lock(&configLock)
         let active = (eventTap != nil) && !config.tapCreationFailed
