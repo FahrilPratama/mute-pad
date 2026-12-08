@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import IOKit
+import IOKit.hid
 import os
 
 /// Intercepts built-in trackpad pointer, click, drag, and scroll events exclusively at
@@ -21,19 +23,22 @@ final class TrackpadBlocker {
 
     private struct ConfigSnapshot {
         var isLocked: Bool = false
-        var allowMultiTouchGestures: Bool = true
+        var isSeized: Bool = false
         var tapCreationFailed: Bool = false
         var blockedEventCount: Int = 0
         var lastAllowedCursorPosition: CGPoint?
         var builtInTrackpadSenderIDs: Set<UInt64> = []
+        var warpPending: Bool = false
     }
 
     private var configLock = os_unfair_lock_s()
     private var config = ConfigSnapshot()
+    private let warpQueue = DispatchQueue(label: "MutePad.AnchorWarp", qos: .userInteractive)
 
     /// Tracks recent Escape key presses for the 3x-in-1s emergency unlock fail-safe.
     private var escapePressTimestamps: [CFAbsoluteTime] = []
 
+    private var seizerManagers: [IOHIDManager] = []
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
@@ -67,17 +72,20 @@ final class TrackpadBlocker {
         os_unfair_lock_unlock(&configLock)
     }
 
-    func updateState(isLocked: Bool, allowMultiTouchGestures: Bool) {
+    func updateState(isLocked: Bool) {
         os_unfair_lock_lock(&configLock)
         config.isLocked = isLocked
-        config.allowMultiTouchGestures = allowMultiTouchGestures
         if !isLocked {
             escapePressTimestamps.removeAll()
         }
         os_unfair_lock_unlock(&configLock)
 
         if isLocked {
-            TrackpadTouchMonitor.shared.start()
+            // Seize the built-in trackpad HID interface so touch input dies at the source.
+            // Fall back to the event-tap path only when seizing is not possible.
+            if !startSeize() {
+                TrackpadTouchMonitor.shared.start()
+            }
             ensureTapStarted()
         } else {
             stop()
@@ -151,7 +159,72 @@ final class TrackpadBlocker {
         runLoopSource = source
     }
 
+    /// Seizes the built-in trackpad pointer interface(s) at the HID level so touch input
+    /// never reaches the system. This is the only stutter-free way to mute the trackpad:
+    /// repositioning the cursor afterwards (CGWarpMouseCursorPosition) fights the pre-tap
+    /// cursor movement and swallows real mouse deltas at high event rates. Returns true
+    /// when at least one built-in interface could be seized.
+    @discardableResult
+    private func startSeize() -> Bool {
+        guard seizerManagers.isEmpty else { return true }
+        // Seizing the built-in trackpad HID interface requires the Input Monitoring
+        // permission. Ask once (the system shows the prompt); until it is granted the
+        // event-tap fallback keeps the trackpad muted at the cost of possible mouse
+        // stutter during heavy touch activity.
+        if !CGPreflightListenEventAccess() {
+            CGRequestListenEventAccess()
+        }
+        for transport in ["SPI", "FIFO"] {
+            let match: [String: Any] = [
+                kIOHIDVendorIDKey: 0x05AC,
+                kIOHIDPrimaryUsagePageKey: kHIDPage_GenericDesktop,
+                kIOHIDPrimaryUsageKey: kHIDUsage_GD_Mouse,
+                kIOHIDTransportKey: transport
+            ]
+            let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+            IOHIDManagerSetDeviceMatching(manager, match as CFDictionary)
+            IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+            let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+            if result == kIOReturnSuccess, let devices = IOHIDManagerCopyDevices(manager), CFSetGetCount(devices) > 0 {
+                NSLog("MutePad: seized %d built-in trackpad interface(s)", CFSetGetCount(devices))
+                seizerManagers.append(manager)
+            } else {
+                IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+                IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+                NSLog("MutePad: trackpad HID seize unavailable status %d", result)
+            }
+        }
+        let seized = !seizerManagers.isEmpty
+        os_unfair_lock_lock(&configLock)
+        config.isSeized = seized
+        os_unfair_lock_unlock(&configLock)
+        return seized
+    }
+
+    /// Re-attempts the HID seize when the trackpad is locked but seizing did not
+    /// succeed yet (for example right after Input Monitoring has been granted).
+    func retrySeizeIfNeeded() {
+        os_unfair_lock_lock(&configLock)
+        let isLocked = config.isLocked
+        os_unfair_lock_unlock(&configLock)
+        if isLocked {
+            startSeize()
+        }
+    }
+
+    private func stopSeize() {
+        for manager in seizerManagers {
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+            IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        }
+        seizerManagers.removeAll()
+        os_unfair_lock_lock(&configLock)
+        config.isSeized = false
+        os_unfair_lock_unlock(&configLock)
+    }
+
     func stop() {
+        stopSeize()
         TrackpadTouchMonitor.shared.stop()
 
         if let source = runLoopSource {
@@ -187,7 +260,7 @@ final class TrackpadBlocker {
 
         os_unfair_lock_lock(&configLock)
         let isLocked = config.isLocked
-        let allowMultiTouchGestures = config.allowMultiTouchGestures
+        let isSeized = config.isSeized
         let lastAllowedPos = config.lastAllowedCursorPosition
         let senderID = UInt64(bitPattern: event.getIntegerValueField(Self.senderIDField))
         let hasSenderIDFilter = !config.builtInTrackpadSenderIDs.isEmpty && senderID != 0
@@ -211,8 +284,6 @@ final class TrackpadBlocker {
             return Unmanaged.passUnretained(event)
         }
 
-        let isGestureEvent = (type.rawValue == Self.gestureEventTypeRaw || type.rawValue == Self.fluidGestureEventTypeRaw)
-
         // Distinguish built-in trackpad events via CGEventField(87) when available so resting
         // a palm on the trackpad while typing never blocks external mouse input; fall back to
         // MultitouchSupport contact state if senderID metadata is unavailable.
@@ -220,9 +291,6 @@ final class TrackpadBlocker {
         if hasSenderIDFilter {
             isFromBuiltInTrackpad = isBuiltInSender
         } else {
-            if allowMultiTouchGestures && isGestureEvent {
-                return Unmanaged.passUnretained(event)
-            }
             isFromBuiltInTrackpad = TrackpadTouchMonitor.shared.currentTouchState().isTrackpadTouched
         }
 
@@ -233,17 +301,35 @@ final class TrackpadBlocker {
             return Unmanaged.passUnretained(event)
         }
 
-        if allowMultiTouchGestures &&
-            (isGestureEvent || TrackpadTouchMonitor.shared.currentTouchState().activeFingerCount >= 3) {
-            return Unmanaged.passUnretained(event)
-        }
-
         os_unfair_lock_lock(&configLock)
         config.blockedEventCount += 1
         os_unfair_lock_unlock(&configLock)
 
-        if let anchorPos = lastAllowedPos {
-            CGWarpMouseCursorPosition(anchorPos)
+        // Movement events move the cursor before this tap can drop them, so the cursor
+        // must be pulled back to the last allowed position. The warp must not run inside
+        // this callback: CGWarpMouseCursorPosition interleaved with event delivery resets
+        // the HID system pending deltas and freezes or stutters a moving mouse. Run the
+        // warp asynchronously on a dedicated queue instead, coalesced to one pending warp
+        // that always targets the latest allowed cursor position. Clicks and scroll events
+        // never move the cursor and need no correction.
+        let isMovementEvent = (type == .mouseMoved || type == .leftMouseDragged ||
+                               type == .rightMouseDragged || type == .otherMouseDragged)
+        if isMovementEvent {
+            os_unfair_lock_lock(&configLock)
+            let scheduleWarp = !config.warpPending
+            if scheduleWarp { config.warpPending = true }
+            os_unfair_lock_unlock(&configLock)
+            if scheduleWarp {
+                warpQueue.async { [self] in
+                    os_unfair_lock_lock(&configLock)
+                    let target = config.lastAllowedCursorPosition
+                    config.warpPending = false
+                    os_unfair_lock_unlock(&configLock)
+                    if let target {
+                        CGWarpMouseCursorPosition(target)
+                    }
+                }
+            }
         }
         return nil
     }

@@ -12,15 +12,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             evaluateAutoLockState()
         }
     }
-    @Published var allowMultiTouchGestures: Bool {
-        didSet {
-            UserDefaults.standard.set(allowMultiTouchGestures, forKey: Keys.allowMultiTouchGestures)
-            trackpadBlocker.updateState(
-                isLocked: isTrackpadLocked,
-                allowMultiTouchGestures: allowMultiTouchGestures
-            )
-        }
-    }
     @Published var showMenuBarIcon: Bool {
         didSet {
             UserDefaults.standard.set(showMenuBarIcon, forKey: Keys.showMenuBarIcon)
@@ -45,7 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     private enum Keys {
         static let autoLockEnabled = "MutePad.AutoLockEnabled"
-        static let allowMultiTouchGestures = "MutePad.AllowMultiTouchGestures"
         static let showMenuBarIcon = "MutePad.ShowMenuBarIcon"
     }
 
@@ -54,14 +44,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         if defaults.object(forKey: Keys.autoLockEnabled) == nil {
             defaults.set(true, forKey: Keys.autoLockEnabled)
         }
-        if defaults.object(forKey: Keys.allowMultiTouchGestures) == nil {
-            defaults.set(true, forKey: Keys.allowMultiTouchGestures)
-        }
         if defaults.object(forKey: Keys.showMenuBarIcon) == nil {
             defaults.set(true, forKey: Keys.showMenuBarIcon)
         }
         self.autoLockEnabled = defaults.bool(forKey: Keys.autoLockEnabled)
-        self.allowMultiTouchGestures = defaults.bool(forKey: Keys.allowMultiTouchGestures)
         self.showMenuBarIcon = defaults.bool(forKey: Keys.showMenuBarIcon)
         super.init()
     }
@@ -124,7 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 
     func lockTrackpad() {
-        guard !isTrackpadLocked else { return }
+        guard !isTrackpadLocked else {
+            trackpadBlocker.retrySeizeIfNeeded()
+            return
+        }
         permissionManager.refreshStatus()
         guard permissionManager.isAccessibilityGranted else {
             permissionManager.startPollingIfNeeded()
@@ -133,20 +122,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         }
 
         isTrackpadLocked = true
-        trackpadBlocker.updateState(
-            isLocked: true,
-            allowMultiTouchGestures: allowMultiTouchGestures
-        )
+        trackpadBlocker.updateState(isLocked: true)
         updateStatusItemIcon()
     }
 
     func unlockTrackpad() {
         guard isTrackpadLocked else { return }
         isTrackpadLocked = false
-        trackpadBlocker.updateState(
-            isLocked: false,
-            allowMultiTouchGestures: allowMultiTouchGestures
-        )
+        trackpadBlocker.updateState(isLocked: false)
         updateStatusItemIcon()
     }
 

@@ -110,22 +110,6 @@ struct MenuBarPopoverView: View {
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Allow Multi-Touch Gestures")
-                        .font(.subheadline)
-                    Text("Keep desktop swipe & Mission Control gestures active.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Toggle("", isOn: $appDelegate.allowMultiTouchGestures)
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-            }
-
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
                     Text("Show Menu Bar Icon")
                         .font(.subheadline)
                     Text("Turn off to hide from top bar. Re-open MutePad from Spotlight or Applications to show.")

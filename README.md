@@ -18,8 +18,7 @@ It automatically (or manually) disables input from your MacBook's **built-in tra
   - Handles composite 2.4GHz wireless dongles cleanly without duplicate entries.
   - **Device Whitelist**: Saves known mice (`VendorID`, `ProductID`, `ProductName`) to `UserDefaults` so you can choose which mice trigger auto-lock (great if you leave an empty USB dongle plugged into a hub).
 - **Zero-Latency Input Interception (`CGEventTap`)**:
-  - Drops trackpad pointer, click, drag, and scroll events (`NX_SUBTYPE_MOUSE_TOUCH` + real-time HID activity correlation) while letting external mouse input pass through untouched.
-  - Optional **Allow Multi-Touch Gestures** toggle to keep Space swipes and Mission Control working while blocking accidental palm touches.
+  - Mutes the built-in trackpad by **seizing its HID interface at the source** (`kIOHIDOptionsTypeSeizeDevice`) while locked: touch movement, clicks, scrolls, and gestures never reach the system, so external mouse input stays 100% stutter-free. All trackpad input (including multi-touch gestures) is disabled while locked.
 - **Anti-Lockout Fail-Safes**:
   - Automatically unlocks the trackpad if all whitelisted mice disconnect, before the Mac enters sleep (`NSWorkspace.willSleepNotification`), or when the app quits.
   - Customizable **Global Keyboard Shortcut** (default: `Ctrl+Opt+T`) via Carbon `RegisterEventHotKey`.
@@ -62,9 +61,10 @@ xcodebuild -project MutePad.xcodeproj -scheme MutePad -configuration Release bui
 
 ## Required macOS Permission
 
-MutePad uses pure user-space APIs (no kernel extensions or system modifications) and requires only **one** macOS privacy permission:
+MutePad uses pure user-space APIs (no kernel extensions or system modifications) and requires **two** macOS privacy permissions:
 
 - **Accessibility (`AXIsProcessTrusted`)**: Required by `CGEventTap` (`.cghidEventTap`) to intercept and block built-in trackpad events while keeping external mouse input active.
+- **Input Monitoring (`CGPreflightListenEventAccess`)**: Required to seize the built-in trackpad HID interface (`kIOHIDOptionsTypeSeizeDevice`) so touch input never reaches the system. Without it MutePad falls back to `CGEventTap` interception, which can stutter the mouse during heavy trackpad activity.
 
 MutePad displays an inline onboarding banner whenever Accessibility permission is missing, with a one-click button to trigger the system permission prompt.
 
