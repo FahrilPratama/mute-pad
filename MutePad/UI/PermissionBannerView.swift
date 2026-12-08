@@ -51,6 +51,10 @@ struct PermissionBannerView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        Text("If MutePad is not listed, click + and choose MutePad from the Applications folder, then enable it.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Button("Open Settings") {

@@ -66,6 +66,12 @@ MutePad uses pure user-space APIs (no kernel extensions or system modifications)
 - **Accessibility (`AXIsProcessTrusted`)**: Required by `CGEventTap` (`.cghidEventTap`) to intercept and block built-in trackpad events while keeping external mouse input active.
 - **Input Monitoring (`CGPreflightListenEventAccess`)**: Required to seize the built-in trackpad HID interface (`kIOHIDOptionsTypeSeizeDevice`) so touch input never reaches the system. Without it MutePad falls back to `CGEventTap` interception, which can stutter the mouse during heavy trackpad activity.
 
+  Because open-source builds are ad-hoc signed, macOS cannot register MutePad for this permission automatically. On every update MutePad clears its own outdated entry for you; to grant access manually:
+
+  1. Open **System Settings → Privacy & Security → Input Monitoring**.
+  2. Click **+**, select **MutePad** from the **Applications** folder, and confirm.
+  3. Turn on the toggle next to MutePad (the permission banner disappears once granted).
+
 MutePad displays an inline onboarding banner whenever Accessibility permission is missing, with a one-click button to trigger the system permission prompt.
 
 ---
