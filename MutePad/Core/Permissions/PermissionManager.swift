@@ -57,7 +57,7 @@ final class PermissionManager: ObservableObject {
         if isAccessibilityGranted != axGranted {
             isAccessibilityGranted = axGranted
         }
-        let inputGranted = CGPreflightListenEventAccess() || TrackpadBlocker.shared.isSeized
+        let inputGranted = CGPreflightListenEventAccess()
         if isInputMonitoringGranted != inputGranted {
             isInputMonitoringGranted = inputGranted
         }

@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @Published private(set) var isTrackpadLocked: Bool = false
+    @Published private(set) var isSeizeActive: Bool = false
     @Published var autoLockEnabled: Bool {
         didSet {
             UserDefaults.standard.set(autoLockEnabled, forKey: Keys.autoLockEnabled)
@@ -66,6 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         deviceMonitor.start()
         hotkeyManager.registerCurrentShortcut()
 
+        Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshSeizeStatus()
+            }
+        }
+
         let didJustSelfUpdate = UpdateManager.consumeDidJustSelfUpdateFlag()
 
         // Evaluate initial state once HID devices finish initial enumeration.
@@ -99,6 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         return true
     }
 
+    /// Refreshes the published HID seize status so the popover can show whether the
+    /// trackpad is muted at the source (seized) or in the event-tap fallback mode.
+    func refreshSeizeStatus() {
+        let active = trackpadBlocker.isSeized
+        if isSeizeActive != active {
+            isSeizeActive = active
+        }
+    }
+
     // MARK: - Trackpad Lock Control
 
     func toggleTrackpadLock() {
@@ -123,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
         isTrackpadLocked = true
         trackpadBlocker.updateState(isLocked: true)
+        refreshSeizeStatus()
         updateStatusItemIcon()
     }
 
@@ -130,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         guard isTrackpadLocked else { return }
         isTrackpadLocked = false
         trackpadBlocker.updateState(isLocked: false)
+        refreshSeizeStatus()
         updateStatusItemIcon()
     }
 

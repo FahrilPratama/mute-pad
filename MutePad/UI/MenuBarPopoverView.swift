@@ -74,6 +74,14 @@ struct MenuBarPopoverView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(appDelegate.isSeizeActive ? Color.green : (appDelegate.isTrackpadLocked ? Color.orange : Color.secondary))
+                        .frame(width: 7, height: 7)
+                    Text(appDelegate.isTrackpadLocked ? (appDelegate.isSeizeActive ? "HID seize active" : "HID seize unavailable - fallback mode") : "HID seize off")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
