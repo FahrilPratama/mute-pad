@@ -105,16 +105,17 @@ final class DeviceMonitor: ObservableObject {
         let productName = stringProperty(device, key: kIOHIDProductKey) ?? "External Mouse"
 
         if isBuiltInDevice(transport: transport, device: device) {
-            if vendorID == 0x05AC {
-                builtInTrackpadInterfaces.insert(pointer)
-                let service = IOHIDDeviceGetService(device)
-                if service != 0 {
-                    builtInTrackpadSenderIDsByInterface[pointer] = collectDescendantRegistryIDs(from: service)
-                    notifyBuiltInTrackpadSenderIDsChanged()
-                }
-                DispatchQueue.main.async {
-                    self.hasBuiltInTrackpad = !self.builtInTrackpadInterfaces.isEmpty
-                }
+            // VendorID is reported as 0 for internal devices on some models (e.g. M5 Max),
+            // so the built-in classification alone decides: collect the interface subtree
+            // whose registry IDs appear as CGEventField(87) sender IDs.
+            builtInTrackpadInterfaces.insert(pointer)
+            let service = IOHIDDeviceGetService(device)
+            if service != 0 {
+                builtInTrackpadSenderIDsByInterface[pointer] = collectDescendantRegistryIDs(from: service)
+                notifyBuiltInTrackpadSenderIDsChanged()
+            }
+            DispatchQueue.main.async {
+                self.hasBuiltInTrackpad = !self.builtInTrackpadInterfaces.isEmpty
             }
             return
         }

@@ -39,6 +39,8 @@ final class TrackpadBlocker {
     private var escapePressTimestamps: [CFAbsoluteTime] = []
 
     private var seizerManagers: [IOHIDManager] = []
+    private var seizeRetryCount = 0
+    private(set) var seizeStatusDetail: String = ""
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
@@ -167,13 +169,12 @@ final class TrackpadBlocker {
     }
 
     /// Seizes the built-in trackpad HID interfaces at the source (kIOHIDOptionsTypeSeizeDevice)
-    /// so touch movement, clicks, scrolls, and gestures never reach the system. Matching is
-    /// by HID usage (Generic Desktop pointer usages and Digitizer usages, plus vendor-defined
-    /// trackpad interfaces) so it works on any Mac layout while keyboard interfaces - which
-    /// always present standard Keyboard usages - are never matched. Requires the Input
-    /// Monitoring permission; when unavailable the event-tap fallback keeps the trackpad
-    /// muted at the cost of possible mouse stutter. Returns true when at least one group
-    /// is seized.
+    /// so touch movement, clicks, scrolls, and gestures never reach the system. Matching is by
+    /// internal transport and HID usage - never by VendorID, which some models report as 0 for
+    /// internal devices - and keyboard interfaces are excluded by usage so typing keeps working.
+    /// Requires the Input Monitoring permission; when unavailable the event-tap fallback keeps
+    /// the trackpad muted at the cost of possible mouse stutter. Returns true when at least one
+    /// group is seized.
     @discardableResult
     private func startSeize() -> Bool {
         guard seizerManagers.isEmpty else { return true }
@@ -182,44 +183,68 @@ final class TrackpadBlocker {
         if !CGPreflightListenEventAccess() {
             CGRequestListenEventAccess()
         }
+        let pointerPairs: [[String: Any]] = (1...4).map { usage in
+            [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: usage]
+        } + (1...16).map { usage in
+            [kIOHIDDeviceUsagePageKey: 0x0D, kIOHIDDeviceUsageKey: usage]
+        }
+        var details: [String] = []
         for transport in ["SPI", "FIFO"] {
-            let pointerPairs: [[String: Any]] = (1...4).map { usage in
-                [kIOHIDDeviceUsagePageKey: kHIDPage_GenericDesktop, kIOHIDDeviceUsageKey: usage]
-            } + (1...16).map { usage in
-                [kIOHIDDeviceUsagePageKey: 0x0D, kIOHIDDeviceUsageKey: usage]
-            }
             seize(match: [
-                kIOHIDVendorIDKey: 0x05AC,
                 kIOHIDTransportKey: transport,
                 kIOHIDDeviceUsagePairsKey: pointerPairs
-            ], label: "pointer/digitizer")
+            ], label: "ptr-" + transport, details: &details)
             seize(match: [
-                kIOHIDVendorIDKey: 0x05AC,
                 kIOHIDTransportKey: transport,
                 kIOHIDPrimaryUsagePageKey: 0xFF00
-            ], label: "vendor")
+            ], label: "vnd-" + transport, details: &details)
         }
+        seize(match: [
+            kIOHIDBuiltInKey: true,
+            kIOHIDDeviceUsagePairsKey: pointerPairs
+        ], label: "ptr-builtin", details: &details)
+        seize(match: [
+            kIOHIDBuiltInKey: true,
+            kIOHIDPrimaryUsagePageKey: 0xFF00
+        ], label: "vnd-builtin", details: &details)
         let seized = !seizerManagers.isEmpty
         os_unfair_lock_lock(&configLock)
         config.isSeized = seized
         os_unfair_lock_unlock(&configLock)
+        seizeStatusDetail = seized ? details.joined(separator: " ") : "no match [" + details.joined(separator: " ") + "]"
+        if !seized {
+            scheduleSeizeRetry()
+        }
         return seized
     }
 
     /// Opens one seize manager for the given device matching and keeps it alive so the
     /// exclusive HID hold persists until stopSeize().
-    private func seize(match: [String: Any], label: String) {
+    private func seize(match: [String: Any], label: String, details: inout [String]) {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         IOHIDManagerSetDeviceMatching(manager, match as CFDictionary)
         IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
         if result == kIOReturnSuccess, let devices = IOHIDManagerCopyDevices(manager), CFSetGetCount(devices) > 0 {
-            NSLog("MutePad: seized %d trackpad interface(s) [%@]", CFSetGetCount(devices), label)
+            let count = CFSetGetCount(devices)
+            NSLog("MutePad: seized %d trackpad interface(s) [%@]", count, label)
             seizerManagers.append(manager)
+            details.append(label + "=" + String(count))
         } else {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
             IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
             NSLog("MutePad: trackpad HID seize unavailable [%@] status %d", label, result)
+            details.append(label + "=0x" + String(UInt32(bitPattern: result), radix: 16))
+        }
+    }
+
+    /// Retries a failed seize shortly after lock: on some machines HID enumeration
+    /// completes a moment after the manager is opened.
+    private func scheduleSeizeRetry() {
+        guard seizeRetryCount < 3 else { return }
+        seizeRetryCount += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            _ = self.startSeize()
         }
     }
 
@@ -240,6 +265,8 @@ final class TrackpadBlocker {
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         }
         seizerManagers.removeAll()
+        seizeRetryCount = 0
+        seizeStatusDetail = ""
         os_unfair_lock_lock(&configLock)
         config.isSeized = false
         os_unfair_lock_unlock(&configLock)

@@ -7,6 +7,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     @Published private(set) var isTrackpadLocked: Bool = false
     @Published private(set) var isSeizeActive: Bool = false
+    @Published private(set) var seizeStatusDetail: String = ""
     @Published var autoLockEnabled: Bool {
         didSet {
             UserDefaults.standard.set(autoLockEnabled, forKey: Keys.autoLockEnabled)
@@ -112,6 +113,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         let active = trackpadBlocker.isSeized
         if isSeizeActive != active {
             isSeizeActive = active
+        }
+        let detail = trackpadBlocker.seizeStatusDetail
+        if seizeStatusDetail != detail {
+            seizeStatusDetail = detail
         }
     }
 
